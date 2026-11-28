@@ -1,13 +1,16 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import {
+  Check,
   History,
   MessageSquarePlus,
+  PanelLeftClose,
+  Pencil,
+  Pin,
   Settings,
   Trash2,
   X,
-  PanelLeftClose,
 } from "lucide-react";
 import { Conversation } from "@/types/chat";
 import { Dictionary } from "@/lib/i18n";
@@ -24,6 +27,8 @@ interface SidebarProps {
   onToggleDesktop: () => void;
   onNewChat: () => void;
   onSelectChat: (id: string) => void;
+  onRenameChat: (id: string, title: string) => void;
+  onTogglePin: (id: string) => void;
   onDeleteChat: (id: string) => void;
   onOpenSettings: () => void;
 }
@@ -38,12 +43,21 @@ export function Sidebar({
   onToggleDesktop,
   onNewChat,
   onSelectChat,
+  onRenameChat,
+  onTogglePin,
   onDeleteChat,
   onOpenSettings,
 }: SidebarProps) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftTitle, setDraftTitle] = useState("");
+
+  const commitRename = (id: string) => {
+    onRenameChat(id, draftTitle);
+    setEditingId(null);
+  };
+
   return (
     <>
-      {/* Mobile backdrop */}
       {isOpenMobile && (
         <div
           className="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs md:hidden"
@@ -88,7 +102,7 @@ export function Sidebar({
             <button
               type="button"
               onClick={onToggleDesktop}
-              className="hidden rounded-lg p-1.5 text-[#A89588] hover:bg-[#3D2822] hover:text-[#F5EBE0] md:inline-flex"
+              className="hidden rounded-lg p-1.5 text-[#A89588] hover:bg-[#3D2822] hover:text-[#F5EBE0] md:inline-flex cursor-pointer"
               title={t.collapseSidebar}
               aria-label={t.collapseSidebar}
             >
@@ -125,32 +139,100 @@ export function Sidebar({
             ) : (
               conversations.map((conv) => {
                 const isActive = conv.id === activeId;
+                const isEditing = editingId === conv.id;
+
                 return (
                   <div
                     key={conv.id}
                     className={`group flex items-center justify-between rounded-xl px-3 py-2 text-sm transition cursor-pointer ${
                       isActive
-                        ? "bg-[#3D2822] text-[#F5EBE0] border border-[#C89B62]/30"
+                        ? "bg-[#3D2822] text-[#F5EBE0] border border-[#C89B62]/35"
                         : "text-[#A89588] hover:bg-[#3D2822]/50 hover:text-[#F5EBE0] border border-transparent"
                     }`}
                     onClick={() => {
-                      onSelectChat(conv.id);
-                      onCloseMobile();
+                      if (!isEditing) {
+                        onSelectChat(conv.id);
+                        onCloseMobile();
+                      }
                     }}
                   >
-                    <span className="truncate pr-2">{conv.title}</span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteChat(conv.id);
-                      }}
-                      className="shrink-0 rounded-md p-1 text-[#A89588] opacity-0 transition hover:bg-[#1E1411]/60 hover:text-[#D4A373] group-hover:opacity-100 focus:opacity-100"
-                      title={t.deleteChat}
-                      aria-label={t.deleteChat}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {isEditing ? (
+                      <div
+                        className="flex flex-1 items-center gap-1"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          autoFocus
+                          value={draftTitle}
+                          onChange={(e) => setDraftTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") commitRename(conv.id);
+                            if (e.key === "Escape") setEditingId(null);
+                          }}
+                          onBlur={() => commitRename(conv.id)}
+                          className="w-full rounded bg-[#1E1411] px-2 py-0.5 text-xs text-[#F5EBE0] focus:outline-none focus:ring-1 focus:ring-[#C89B62]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => commitRename(conv.id)}
+                          className="rounded p-1 text-[#D4A373] hover:bg-[#1E1411]/60"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex min-w-0 flex-1 items-center gap-1.5 pr-1">
+                          {conv.pinned && (
+                            <Pin className="h-3 w-3 shrink-0 text-[#D4A373]" />
+                          )}
+                          <span className="truncate">{conv.title}</span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onTogglePin(conv.id);
+                            }}
+                            className={`rounded-md p-1 transition hover:bg-[#1E1411]/60 ${
+                              conv.pinned
+                                ? "text-[#D4A373]"
+                                : "text-[#A89588] hover:text-[#D4A373]"
+                            }`}
+                            title={conv.pinned ? t.unpinChat : t.pinChat}
+                            aria-label={conv.pinned ? t.unpinChat : t.pinChat}
+                          >
+                            <Pin className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditingId(conv.id);
+                              setDraftTitle(conv.title);
+                            }}
+                            className="rounded-md p-1 text-[#A89588] transition hover:bg-[#1E1411]/60 hover:text-[#D4A373]"
+                            title={t.renameChat}
+                            aria-label={t.renameChat}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteChat(conv.id);
+                            }}
+                            className="rounded-md p-1 text-[#A89588] transition hover:bg-[#1E1411]/60 hover:text-[#D4A373]"
+                            title={t.deleteChat}
+                            aria-label={t.deleteChat}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
                 );
               })

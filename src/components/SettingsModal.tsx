@@ -1,26 +1,41 @@
 "use client";
 
 import React from "react";
-import { Globe, Languages, Volume2, X } from "lucide-react";
-import { AppSettings, UILanguage, VoiceName } from "@/types/chat";
+import {
+  Globe,
+  Languages,
+  Loader2,
+  Play,
+  Square,
+  Type,
+  Volume2,
+  X,
+} from "lucide-react";
+import { AppSettings, FontSize, UILanguage, VOICE_NAMES, VoiceName } from "@/types/chat";
 import { Dictionary } from "@/lib/i18n";
 
 interface SettingsModalProps {
   isOpen: boolean;
   settings: AppSettings;
+  previewingVoice: VoiceName | null;
+  loadingPreviewVoice: VoiceName | null;
   t: Dictionary;
   onClose: () => void;
   onUpdate: (next: AppSettings) => void;
+  onPreviewVoice: (voice: VoiceName) => void;
 }
 
-const VOICES: VoiceName[] = ["Aoede", "Kore", "Puck", "Charon"];
+const FONT_SIZES: FontSize[] = ["sm", "md", "lg"];
 
 export function SettingsModal({
   isOpen,
   settings,
+  previewingVoice,
+  loadingPreviewVoice,
   t,
   onClose,
   onUpdate,
+  onPreviewVoice,
 }: SettingsModalProps) {
   if (!isOpen) return null;
 
@@ -30,7 +45,7 @@ export function SettingsModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-2xl border border-[#C89B62]/30 bg-[#281B16] p-5 text-[#F5EBE0] shadow-2xl"
+        className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-[#C89B62]/30 bg-[#281B16] p-5 text-[#F5EBE0] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-5 flex items-center justify-between border-b border-[#C89B62]/15 pb-3">
@@ -50,7 +65,7 @@ export function SettingsModal({
         <div className="space-y-5">
           {/* UI Language */}
           <div>
-            <div className="mb-2 flex items-center gap-2 text-sm font-medium text-[#F5EBE0]">
+            <div className="mb-1.5 flex items-center gap-2 text-sm font-medium text-[#F5EBE0]">
               <Languages className="h-4 w-4 text-[#C89B62]" />
               <span>{t.settingsLangLabel}</span>
             </div>
@@ -70,6 +85,36 @@ export function SettingsModal({
                     }`}
                   >
                     {lang === "km" ? "ភាសាខ្មែរ (Khmer)" : "English"}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Font Size */}
+          <div>
+            <div className="mb-1.5 flex items-center gap-2 text-sm font-medium text-[#F5EBE0]">
+              <Type className="h-4 w-4 text-[#C89B62]" />
+              <span>{t.settingsFontSizeLabel}</span>
+            </div>
+            <p className="mb-2.5 text-xs text-[#A89588]">
+              {t.settingsFontSizeDesc}
+            </p>
+            <div className="grid grid-cols-3 gap-2">
+              {FONT_SIZES.map((sz) => {
+                const active = settings.fontSize === sz;
+                return (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => onUpdate({ ...settings, fontSize: sz })}
+                    className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+                      active
+                        ? "border-[#C89B62] bg-[#3D2822] text-[#F5EBE0]"
+                        : "border-[#C89B62]/20 bg-[#1E1411]/60 text-[#A89588] hover:text-[#F5EBE0]"
+                    }`}
+                  >
+                    {t.fontSizes[sz]}
                   </button>
                 );
               })}
@@ -106,36 +151,59 @@ export function SettingsModal({
             </button>
           </div>
 
-          {/* TTS Voice Selection */}
+          {/* TTS Voice Selection with Preview */}
           <div>
-            <div className="mb-2 flex items-center gap-2 text-sm font-medium text-[#F5EBE0]">
+            <div className="mb-1.5 flex items-center gap-2 text-sm font-medium text-[#F5EBE0]">
               <Volume2 className="h-4 w-4 text-[#C89B62]" />
               <span>{t.settingsVoiceLabel}</span>
             </div>
             <p className="mb-2.5 text-xs text-[#A89588]">
               {t.settingsVoiceDesc}
             </p>
-            <div className="grid grid-cols-2 gap-2">
-              {VOICES.map((voice) => {
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {VOICE_NAMES.map((voice) => {
                 const active = settings.voiceName === voice;
+                const isPreviewing = previewingVoice === voice;
+                const isLoading = loadingPreviewVoice === voice;
+
                 return (
-                  <button
+                  <div
                     key={voice}
-                    type="button"
                     onClick={() => onUpdate({ ...settings, voiceName: voice })}
-                    className={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
+                    className={`flex items-center justify-between rounded-xl border p-2.5 transition cursor-pointer ${
                       active
                         ? "border-[#C89B62] bg-[#3D2822] text-[#F5EBE0]"
                         : "border-[#C89B62]/20 bg-[#1E1411]/60 text-[#A89588] hover:text-[#F5EBE0]"
                     }`}
                   >
-                    <div className="text-sm font-medium text-[#F5EBE0]">
-                      {t.voices[voice].label}
+                    <div className="min-w-0 pr-2">
+                      <div className="text-sm font-medium text-[#F5EBE0]">
+                        {t.voices[voice].label}
+                      </div>
+                      <div className="truncate text-[11px] text-[#A89588]">
+                        {t.voices[voice].desc}
+                      </div>
                     </div>
-                    <div className="text-[11px] text-[#A89588]">
-                      {t.voices[voice].desc}
-                    </div>
-                  </button>
+
+                    <button
+                      type="button"
+                      disabled={isLoading}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onPreviewVoice(voice);
+                      }}
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#C89B62]/30 bg-[#281B16] text-[#D4A373] transition hover:border-[#C89B62] cursor-pointer"
+                      aria-label={`Preview ${voice}`}
+                    >
+                      {isLoading ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : isPreviewing ? (
+                        <Square className="h-3 w-3 fill-current" />
+                      ) : (
+                        <Play className="h-3 w-3 fill-current" />
+                      )}
+                    </button>
+                  </div>
                 );
               })}
             </div>

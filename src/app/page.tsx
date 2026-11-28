@@ -3,267 +3,80 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Globe, Menu, PanelLeftOpen, Sparkles } from "lucide-react";
 import {
-  AppSettings,
   ChatMessage as ChatMessageType,
   Conversation,
+  GroundingSource,
   ImageAttachment,
 } from "@/types/chat";
 import { DICTIONARY } from "@/lib/i18n";
+import { SOURCES_DELIMITER } from "@/lib/prompts";
+import { useAudioPlayer } from "@/hooks/useAudioPlayer";
+import {
+  createId,
+  createMessage,
+  useConversations,
+} from "@/hooks/useConversations";
 import { KbachPattern } from "@/components/KbachPattern";
 import { Sidebar } from "@/components/Sidebar";
 import { ChatMessage } from "@/components/ChatMessage";
+import { ToneSelector } from "@/components/ToneSelector";
 import { Composer } from "@/components/Composer";
 import { SettingsModal } from "@/components/SettingsModal";
-
-const STORAGE_CONVERSATIONS_KEY = "gemini_khmer_conversations_v1";
-const STORAGE_SETTINGS_KEY = "gemini_khmer_settings_v1";
-
-const DEFAULT_SETTINGS: AppSettings = {
-  voiceName: "Aoede",
-  useSearch: false,
-  language: "km",
-};
-
-function createId() {
-  if (typeof crypto !== "undefined" && crypto.randomUUID) {
-    return crypto.randomUUID();
-  }
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-}
+import ChatIndicator from "@/components/IsOnlineComponent";
 
 export default function HomePage() {
-  const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
-  const [hydrated, setHydrated] = useState(false);
+  const {
+    conversations,
+    activeConversation,
+    activeId,
+    setActiveId,
+    setConversations,
+    settings,
+    setSettings,
+    renameConversation,
+    togglePinConversation,
+    deleteConversation,
+    updateConversationMessages,
+  } = useConversations();
+
+  const {
+    playingMessageId,
+    loadingAudioId,
+    previewingVoice,
+    loadingPreviewVoice,
+    toggleMessageAudio,
+    toggleVoicePreview,
+    stopAudio,
+  } = useAudioPlayer();
 
   const [isStreaming, setIsStreaming] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isDesktopCollapsed, setIsDesktopCollapsed] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
-  // Audio playback state
-  const [playingMessageId, setPlayingMessageId] = useState<string | null>(null);
-  const [loadingAudioId, setLoadingAudioId] = useState<string | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const audioCacheRef = useRef<Map<string, string>>(new Map());
-
+  const abortRef = useRef<AbortController | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const t = DICTIONARY[settings.language];
-  const activeConversation =
-    conversations.find((c) => c.id === activeId) ?? null;
 
-  // Hydrate from localStorage
-  useEffect(() => {
-    try {
-      const savedConvs = localStorage.getItem(STORAGE_CONVERSATIONS_KEY);
-      if (savedConvs) {
-        const parsed = JSON.parse(savedConvs) as Conversation[];
-        if (Array.isArray(parsed)) {
-          setConversations(parsed);
-          if (parsed.length > 0) {
-            setActiveId(parsed[0].id);
-          }
-        }
-      }
-      const savedSettings = localStorage.getItem(STORAGE_SETTINGS_KEY);
-      if (savedSettings) {
-        const parsedSettings = JSON.parse(savedSettings) as Partial<AppSettings>;
-        setSettings((prev) => ({ ...prev, ...parsedSettings }));
-      }
-    } catch {
-      // ignore storage errors
-    } finally {
-      setHydrated(true);
-    }
-  }, []);
-
-  // Persist conversations
-  useEffect(() => {
-    if (!hydrated) return;
-    try {
-      localStorage.setItem(
-        STORAGE_CONVERSATIONS_KEY,
-        JSON.stringify(conversations)
-      );
-    } catch {
-      // ignore quota errors
-    }
-  }, [conversations, hydrated]);
-
-  // Persist settings
-  useEffect(() => {
-    if (!hydrated) return;
-    try {
-      localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(settings));
-    } catch {
-      // ignore
-    }
-  }, [settings, hydrated]);
-
-  // Auto-scroll to bottom on new messages
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [activeConversation?.messages.length, isStreaming]);
 
-  const stopCurrentAudio = () => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.currentTime = 0;
-      audioRef.current = null;
-    }
-    setPlayingMessageId(null);
-  };
-
-  useEffect(() => {
-    const cache = audioCacheRef.current;
-    return () => {
-      stopCurrentAudio();
-      cache.forEach((url) => URL.revokeObjectURL(url));
-      cache.clear();
-    };
-  }, []);
-
-  const playAudioUrl = async (messageId: string, url: string) => {
-    const audio = new Audio(url);
-    audioRef.current = audio;
-
-    audio.onended = () => {
-      stopCurrentAudio();
-    };
-    audio.onerror = () => {
-      stopCurrentAudio();
-    };
-
-    setPlayingMessageId(messageId);
-    await audio.play();
-  };
-
-  const handleToggleAudio = async (message: ChatMessageType) => {
-    if (playingMessageId === message.id) {
-      stopCurrentAudio();
-      return;
-    }
-
-    stopCurrentAudio();
-
-    const cacheKey = `${message.id}:${settings.voiceName}`;
-    const cachedUrl = audioCacheRef.current.get(cacheKey);
-    if (cachedUrl) {
-      try {
-        await playAudioUrl(message.id, cachedUrl);
-      } catch (err) {
-        console.error("Audio playback error:", err);
-        stopCurrentAudio();
-      }
-      return;
-    }
-
-    setLoadingAudioId(message.id);
-
-    try {
-      const res = await fetch("/api/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: message.text,
-          voiceName: settings.voiceName,
-        }),
-      });
-
-      if (!res.ok) {
-        throw new Error("TTS request failed");
-      }
-
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      audioCacheRef.current.set(cacheKey, url);
-
-      await playAudioUrl(message.id, url);
-    } catch (err) {
-      console.error("Audio playback error:", err);
-      stopCurrentAudio();
-    } finally {
-      setLoadingAudioId(null);
-    }
-  };
-
-  const handleNewChat = () => {
-    stopCurrentAudio();
-    setActiveId(null);
-  };
-
-  const handleDeleteChat = (id: string) => {
-    setConversations((prev) => {
-      const filtered = prev.filter((c) => c.id !== id);
-      if (activeId === id) {
-        setActiveId(filtered.length > 0 ? filtered[0].id : null);
-      }
-      return filtered;
-    });
-  };
-
-  const handleSend = async (text: string, attachments: ImageAttachment[]) => {
-    if (isStreaming) return;
-
-    const userMessage: ChatMessageType = {
-      id: createId(),
-      role: "user",
-      text,
-      attachments: attachments.length > 0 ? attachments : undefined,
-      createdAt: Date.now(),
-    };
-
-    const botMessageId = createId();
-    const botPlaceholder: ChatMessageType = {
-      id: botMessageId,
-      role: "model",
-      text: "",
-      createdAt: Date.now(),
-      usedSearch: settings.useSearch,
-    };
-
-    let targetConvId = activeId;
-    let historyForApi: ChatMessageType[] = [];
-
-    if (!targetConvId) {
-      targetConvId = createId();
-      const titleSource = text || "Image conversation";
-      const title =
-        titleSource.length > 36 ? `${titleSource.slice(0, 36)}...` : titleSource;
-
-      const newConv: Conversation = {
-        id: targetConvId,
-        title,
-        messages: [userMessage, botPlaceholder],
-        updatedAt: Date.now(),
-      };
-      historyForApi = [userMessage];
-      setConversations((prev) => [newConv, ...prev]);
-      setActiveId(targetConvId);
-    } else {
-      const existing = conversations.find((c) => c.id === targetConvId);
-      historyForApi = [...(existing?.messages ?? []), userMessage];
-      setConversations((prev) =>
-        prev.map((c) =>
-          c.id === targetConvId
-            ? {
-                ...c,
-                messages: [...c.messages, userMessage, botPlaceholder],
-                updatedAt: Date.now(),
-              }
-            : c
-        )
-      );
-    }
-
+  const streamAssistantReply = async (
+    convId: string,
+    botMessageId: string,
+    historyForApi: ChatMessageType[]
+  ) => {
+    const controller = new AbortController();
+    abortRef.current = controller;
     setIsStreaming(true);
 
     try {
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           messages: historyForApi.map((m) => ({
             role: m.role,
@@ -271,6 +84,7 @@ export default function HomePage() {
             attachments: m.attachments,
           })),
           useSearch: settings.useSearch,
+          tone: settings.tone,
         }),
       });
 
@@ -285,40 +99,117 @@ export default function HomePage() {
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
-        if (value) {
-          accumulated += decoder.decode(value, { stream: true });
-          const currentText = accumulated;
-          setConversations((prev) =>
-            prev.map((c) =>
-              c.id === targetConvId
-                ? {
-                    ...c,
-                    messages: c.messages.map((m) =>
-                      m.id === botMessageId ? { ...m, text: currentText } : m
-                    ),
-                  }
-                : c
-            )
+        if (!value) continue;
+
+        accumulated += decoder.decode(value, { stream: true });
+
+        const delimiterIdx = accumulated.indexOf(SOURCES_DELIMITER);
+        let displayText = accumulated;
+        let parsedSources: GroundingSource[] | undefined;
+
+        if (delimiterIdx !== -1) {
+          displayText = accumulated.slice(0, delimiterIdx);
+          const rawJson = accumulated.slice(
+            delimiterIdx + SOURCES_DELIMITER.length
           );
+          try {
+            parsedSources = JSON.parse(rawJson) as GroundingSource[];
+          } catch {
+            // wait for remaining chunks if JSON is incomplete
+          }
         }
+
+        updateConversationMessages(convId, (msgs) =>
+          msgs.map((m) =>
+            m.id === botMessageId
+              ? {
+                  ...m,
+                  text: displayText,
+                  ...(parsedSources ? { sources: parsedSources } : {}),
+                }
+              : m
+          )
+        );
       }
     } catch (err) {
-      console.error("Streaming chat error:", err);
-      setConversations((prev) =>
-        prev.map((c) =>
-          c.id === targetConvId
-            ? {
-                ...c,
-                messages: c.messages.map((m) =>
-                  m.id === botMessageId ? { ...m, text: t.errorGeneric } : m
-                ),
-              }
-            : c
-        )
-      );
+      if ((err as Error).name !== "AbortError") {
+        console.error("Streaming chat error:", err);
+        updateConversationMessages(convId, (msgs) =>
+          msgs.map((m) =>
+            m.id === botMessageId && !m.text
+              ? { ...m, text: t.errorGeneric }
+              : m
+          )
+        );
+      }
     } finally {
+      abortRef.current = null;
       setIsStreaming(false);
     }
+  };
+
+  const handleStopGenerating = () => {
+    abortRef.current?.abort();
+  };
+
+  const handleSend = async (text: string, attachments: ImageAttachment[]) => {
+    if (isStreaming) return;
+
+    const userMessage = createMessage("user", text, attachments);
+    const botPlaceholder = createMessage("model");
+
+    let targetConvId = activeId;
+    let historyForApi: ChatMessageType[] = [];
+
+    if (!targetConvId) {
+      targetConvId = createId();
+      const titleSource = text || "Image conversation";
+      const title =
+        titleSource.length > 36 ? `${titleSource.slice(0, 36)}...` : titleSource;
+
+      const newConv: Conversation = {
+        id: targetConvId,
+        title,
+        messages: [userMessage, botPlaceholder],
+        updatedAt: userMessage.createdAt,
+      };
+      historyForApi = [userMessage];
+      setConversations((prev) => [newConv, ...prev]);
+      setActiveId(targetConvId);
+    } else {
+      const existing = conversations.find((c) => c.id === targetConvId);
+      historyForApi = [...(existing?.messages ?? []), userMessage];
+      updateConversationMessages(targetConvId, (msgs) => [
+        ...msgs,
+        userMessage,
+        botPlaceholder,
+      ]);
+    }
+
+    await streamAssistantReply(targetConvId, botPlaceholder.id, historyForApi);
+  };
+
+  const handleRegenerate = async () => {
+    if (isStreaming || !activeConversation) return;
+    const msgs = activeConversation.messages;
+    if (msgs.length === 0) return;
+
+    const lastMsg = msgs[msgs.length - 1];
+    if (lastMsg.role !== "model") return;
+
+    const historyWithoutLast = msgs.slice(0, -1);
+    const botPlaceholder = createMessage("model");
+
+    updateConversationMessages(activeConversation.id, () => [
+      ...historyWithoutLast,
+      botPlaceholder,
+    ]);
+
+    await streamAssistantReply(
+      activeConversation.id,
+      botPlaceholder.id,
+      historyWithoutLast
+    );
   };
 
   return (
@@ -331,22 +222,27 @@ export default function HomePage() {
         t={t}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
         onToggleDesktop={() => setIsDesktopCollapsed((v) => !v)}
-        onNewChat={handleNewChat}
+        onNewChat={() => {
+          stopAudio();
+          setActiveId(null);
+        }}
         onSelectChat={(id) => {
-          stopCurrentAudio();
+          stopAudio();
           setActiveId(id);
         }}
-        onDeleteChat={handleDeleteChat}
+        onRenameChat={renameConversation}
+        onTogglePin={togglePinConversation}
+        onDeleteChat={deleteConversation}
         onOpenSettings={() => setIsSettingsOpen(true)}
       />
 
-      {/* Main Chat Workspace */}
       <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[#1E1411]">
         <KbachPattern idSuffix="canvas" />
 
         {/* Header */}
         <header className="relative z-10 flex items-center justify-between border-b border-[#C89B62]/15 bg-[#1E1411]/85 px-4 py-3 backdrop-blur-md sm:px-6">
           <div className="flex items-center gap-3">
+            <ChatIndicator/>
             <button
               type="button"
               onClick={() => setIsMobileSidebarOpen(true)}
@@ -378,7 +274,6 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* Active Search Indicator Pill */}
           <button
             type="button"
             onClick={() =>
@@ -401,11 +296,11 @@ export default function HomePage() {
         <div className="relative z-10 flex-1 overflow-y-auto px-3 py-6 sm:px-6">
           <div className="mx-auto flex w-full max-w-4xl flex-col gap-5">
             {!activeConversation || activeConversation.messages.length === 0 ? (
-              <div className="flex min-h-[60vh] flex-col items-center justify-center text-center px-2">
+              <div className="flex min-h-[58vh] flex-col items-center justify-center text-center px-2">
                 <div className="mb-5 h-20 w-20 overflow-hidden rounded-3xl border border-[#C89B62]/40 bg-[#281B16] shadow-xl">
                   <img
                     src="/avatar.png"
-                    alt="Gemini Khmer"
+                    alt="Daxx Avatar"
                     className="h-full w-full object-cover"
                   />
                 </div>
@@ -416,7 +311,6 @@ export default function HomePage() {
                   {t.emptySubtitle}
                 </p>
 
-                {/* 3 Clickable Starter Prompt Cards */}
                 <div className="mt-8 grid w-full max-w-3xl grid-cols-1 gap-3 sm:grid-cols-3">
                   {t.starters.map((starter, idx) => (
                     <button
@@ -443,11 +337,16 @@ export default function HomePage() {
                   <ChatMessage
                     key={msg.id}
                     message={msg}
+                    fontSize={settings.fontSize}
                     isStreaming={isStreaming && isLast && msg.role === "model"}
+                    isLastBot={isLast && msg.role === "model"}
                     isPlayingAudio={playingMessageId === msg.id}
                     isLoadingAudio={loadingAudioId === msg.id}
                     t={t}
-                    onToggleAudio={handleToggleAudio}
+                    onToggleAudio={(m) =>
+                      toggleMessageAudio(m, settings.voiceName)
+                    }
+                    onRegenerate={handleRegenerate}
                   />
                 );
               })
@@ -456,13 +355,20 @@ export default function HomePage() {
           </div>
         </div>
 
-        {/* Bottom Composer */}
+        {/* Bottom Tone Selector & Composer */}
         <div className="relative z-10 bg-gradient-to-t from-[#1E1411] via-[#1E1411]/95 to-transparent">
-          <Composer
+          <ToneSelector
+            activeTone={settings.tone}
             disabled={isStreaming}
+            t={t}
+            onSelect={(tone) => setSettings((prev) => ({ ...prev, tone }))}
+          />
+          <Composer
+            isStreaming={isStreaming}
             language={settings.language}
             t={t}
             onSend={handleSend}
+            onStop={handleStopGenerating}
           />
         </div>
       </main>
@@ -470,9 +376,14 @@ export default function HomePage() {
       <SettingsModal
         isOpen={isSettingsOpen}
         settings={settings}
+        previewingVoice={previewingVoice}
+        loadingPreviewVoice={loadingPreviewVoice}
         t={t}
         onClose={() => setIsSettingsOpen(false)}
         onUpdate={setSettings}
+        onPreviewVoice={(voice) =>
+          toggleVoicePreview(voice, t.previewVoiceSample)
+        }
       />
     </div>
   );

@@ -1,14 +1,13 @@
 import { GoogleGenAI, type Content, type Part } from "@google/genai";
 import { NextResponse } from "next/server";
+import { buildSystemInstruction, SOURCES_DELIMITER } from "@/lib/prompts";
+import { ChatTone, GroundingSource } from "@/types/chat";
 
 interface IncomingMessage {
   role: "user" | "model";
   text: string;
   attachments?: { mimeType: string; data: string }[];
 }
-
-const SYSTEM_INSTRUCTION =
-  "You are Daxx, created by រតនា ឧត្តម (Ratana Oudom). Strictly reply in ONLY one language matching the user's latest message: if the user asks in Khmer, reply 100% in natural Cambodian Khmer (write the creator's name as 'រតនា ឧត្តម' only); if the user asks in English, reply 100% in English (write the creator's name as 'Ratana Oudom' only). Never mix Khmer and English in the same reply unless the user explicitly asks for a translation. NEVER use Thai words or Thai script/characters under any circumstances—not even a single character. Start every new chat with a warm, smiling welcome, adapt your tone naturally to different situations, and format answers cleanly with Markdown.";
 
 export async function POST(req: Request) {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -20,9 +19,14 @@ export async function POST(req: Request) {
   }
 
   try {
-    const { messages = [], useSearch = false } = (await req.json()) as {
+    const {
+      messages = [],
+      useSearch = false,
+      tone = "casual",
+    } = (await req.json()) as {
       messages?: IncomingMessage[];
       useSearch?: boolean;
+      tone?: ChatTone;
     };
 
     if (!Array.isArray(messages) || messages.length === 0) {
@@ -57,7 +61,7 @@ export async function POST(req: Request) {
       model: "gemini-3.5-flash-lite",
       contents,
       config: {
-        systemInstruction: SYSTEM_INSTRUCTION,
+        systemInstruction: buildSystemInstruction(tone),
         ...(useSearch ? { tools: [{ googleSearch: {} }] } : {}),
       },
     });
@@ -65,6 +69,8 @@ export async function POST(req: Request) {
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       async start(controller) {
+        const sourcesMap = new Map<string, GroundingSource>();
+
         try {
           for await (const chunk of responseStream) {
             if (chunk.text) {
@@ -73,7 +79,26 @@ export async function POST(req: Request) {
                 controller.enqueue(encoder.encode(sanitized));
               }
             }
+
+            const chunks =
+              chunk.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+            for (const g of chunks) {
+              if (g.web?.uri) {
+                sourcesMap.set(g.web.uri, {
+                  title: g.web.title || g.web.uri,
+                  uri: g.web.uri,
+                });
+              }
+            }
           }
+
+          if (sourcesMap.size > 0) {
+            const payload = `${SOURCES_DELIMITER}${JSON.stringify(
+              Array.from(sourcesMap.values()).slice(0, 6)
+            )}`;
+            controller.enqueue(encoder.encode(payload));
+          }
+
           controller.close();
         } catch (err) {
           controller.error(err);
@@ -90,7 +115,10 @@ export async function POST(req: Request) {
   } catch (error) {
     console.error("Chat API error:", error);
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Failed to generate response." },
+      {
+        error:
+          error instanceof Error ? error.message : "Failed to generate response.",
+      },
       { status: 500 }
     );
   }

@@ -1,24 +1,21 @@
 "use client";
 
 import React, { useRef, useState } from "react";
-import { ImagePlus, Mic, MicOff, Send, X } from "lucide-react";
+import { ImagePlus, Mic, MicOff, Send, Square, X } from "lucide-react";
 import { ImageAttachment, UILanguage } from "@/types/chat";
 import { Dictionary } from "@/lib/i18n";
 
 interface ComposerProps {
-  disabled: boolean;
+  isStreaming: boolean;
   language: UILanguage;
   t: Dictionary;
   onSend: (text: string, attachments: ImageAttachment[]) => void;
+  onStop: () => void;
 }
 
 interface SpeechRecognitionEventLike {
   results: {
-    [index: number]: {
-      [index: number]: {
-        transcript: string;
-      };
-    };
+    [index: number]: { [index: number]: { transcript: string } };
     length: number;
   };
 }
@@ -34,7 +31,13 @@ interface SpeechRecognitionLike {
   onend: (() => void) | null;
 }
 
-export function Composer({ disabled, language, t, onSend }: ComposerProps) {
+export function Composer({
+  isStreaming,
+  language,
+  t,
+  onSend,
+  onStop,
+}: ComposerProps) {
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
   const [isListening, setIsListening] = useState(false);
@@ -54,11 +57,7 @@ export function Composer({ disabled, language, t, onSend }: ComposerProps) {
         if (base64) {
           setAttachments((prev) => [
             ...prev,
-            {
-              mimeType: file.type,
-              data: base64,
-              name: file.name,
-            },
+            { mimeType: file.type, data: base64, name: file.name },
           ]);
         }
       };
@@ -67,7 +66,7 @@ export function Composer({ disabled, language, t, onSend }: ComposerProps) {
   };
 
   const handleSubmit = () => {
-    if (disabled) return;
+    if (isStreaming) return;
     const trimmed = input.trim();
     if (!trimmed && attachments.length === 0) return;
     onSend(trimmed, attachments);
@@ -113,13 +112,8 @@ export function Composer({ disabled, language, t, onSend }: ComposerProps) {
       }
     };
 
-    recognition.onerror = () => {
-      setIsListening(false);
-    };
-
-    recognition.onend = () => {
-      setIsListening(false);
-    };
+    recognition.onerror = () => setIsListening(false);
+    recognition.onend = () => setIsListening(false);
 
     recognitionRef.current = recognition;
     setIsListening(true);
@@ -128,7 +122,6 @@ export function Composer({ disabled, language, t, onSend }: ComposerProps) {
 
   return (
     <div className="mx-auto w-full max-w-4xl px-3 pb-4 pt-2 sm:px-6">
-      {/* Image Attachment Previews */}
       {attachments.length > 0 && (
         <div className="mb-2.5 flex flex-wrap gap-2 px-1">
           {attachments.map((att, idx) => (
@@ -156,7 +149,6 @@ export function Composer({ disabled, language, t, onSend }: ComposerProps) {
         </div>
       )}
 
-      {/* Composer Bar */}
       <div className="flex items-end gap-2 rounded-2xl border border-[#C89B62]/25 bg-[#281B16] px-3 py-2 shadow-lg transition focus-within:border-[#C89B62]/70 focus-within:ring-2 focus-within:ring-[#C89B62]/20">
         <input
           ref={fileInputRef}
@@ -174,7 +166,7 @@ export function Composer({ disabled, language, t, onSend }: ComposerProps) {
           ref={textareaRef}
           rows={1}
           value={input}
-          disabled={disabled}
+          disabled={isStreaming}
           onChange={(e) => {
             setInput(e.target.value);
             e.target.style.height = "auto";
@@ -183,19 +175,16 @@ export function Composer({ disabled, language, t, onSend }: ComposerProps) {
           onKeyDown={handleKeyDown}
           onPaste={(e) => {
             const items = e.clipboardData?.files;
-            if (items && items.length > 0) {
-              handleFiles(items);
-            }
+            if (items && items.length > 0) handleFiles(items);
           }}
           placeholder={isListening ? t.listeningMic : t.inputPlaceholder}
           className="max-h-40 min-h-[38px] flex-1 resize-none bg-transparent py-1.5 pl-1.5 text-sm sm:text-[15px] text-[#F5EBE0] placeholder-[#A89588]/70 focus:outline-none disabled:opacity-60"
         />
 
         <div className="flex shrink-0 items-center gap-1 pb-0.5">
-          {/* Upload Image */}
           <button
             type="button"
-            disabled={disabled}
+            disabled={isStreaming}
             onClick={() => fileInputRef.current?.click()}
             title={t.uploadImage}
             aria-label={t.uploadImage}
@@ -204,10 +193,9 @@ export function Composer({ disabled, language, t, onSend }: ComposerProps) {
             <ImagePlus className="h-5 w-5" />
           </button>
 
-          {/* Voice Typing (Web Speech API) */}
           <button
             type="button"
-            disabled={disabled}
+            disabled={isStreaming}
             onClick={handleToggleVoice}
             title={t.voiceInput}
             aria-label={t.voiceInput}
@@ -224,17 +212,28 @@ export function Composer({ disabled, language, t, onSend }: ComposerProps) {
             )}
           </button>
 
-          {/* Gold Send Button */}
-          <button
-            type="button"
-            disabled={disabled || (!input.trim() && attachments.length === 0)}
-            onClick={handleSubmit}
-            title={t.send}
-            aria-label={t.send}
-            className="ml-0.5 flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#D4A373] to-[#C89B62] text-[#1E1411] shadow-sm transition hover:brightness-110 disabled:opacity-40 disabled:hover:brightness-100 cursor-pointer"
-          >
-            <Send className="h-4 w-4" />
-          </button>
+          {isStreaming ? (
+            <button
+              type="button"
+              onClick={onStop}
+              title={t.stopGenerating}
+              aria-label={t.stopGenerating}
+              className="ml-0.5 flex h-9 w-9 items-center justify-center rounded-xl border border-[#C89B62]/60 bg-[#3D2822] text-[#D4A373] shadow-sm transition hover:bg-[#4A312A] cursor-pointer"
+            >
+              <Square className="h-3.5 w-3.5 fill-current" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={!input.trim() && attachments.length === 0}
+              onClick={handleSubmit}
+              title={t.send}
+              aria-label={t.send}
+              className="ml-0.5 flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#D4A373] to-[#C89B62] text-[#1E1411] shadow-sm transition hover:brightness-110 disabled:opacity-40 disabled:hover:brightness-100 cursor-pointer"
+            >
+              <Send className="h-4 w-4" />
+            </button>
+          )}
         </div>
       </div>
     </div>

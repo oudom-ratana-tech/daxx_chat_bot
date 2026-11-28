@@ -1,8 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 import { NextRequest, NextResponse } from "next/server";
-
-const ALLOWED_VOICES = ["Aoede", "Kore", "Puck", "Charon"] as const;
-type AllowedVoice = (typeof ALLOWED_VOICES)[number];
+import { VOICE_NAMES, VoiceName } from "@/types/chat";
 
 /**
  * Wraps raw 16-bit mono PCM bytes with a standard 44-byte RIFF/WAVE header.
@@ -65,10 +63,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const voiceName: AllowedVoice = ALLOWED_VOICES.includes(
-      body.voiceName as AllowedVoice,
+    const voiceName: VoiceName = VOICE_NAMES.includes(
+      body.voiceName as VoiceName,
     )
-      ? (body.voiceName as AllowedVoice)
+      ? (body.voiceName as VoiceName)
       : "Aoede";
 
     // Strip markdown symbols so TTS reads clean natural prose
@@ -87,7 +85,6 @@ export async function POST(req: NextRequest) {
 
     const response = await ai.models.generateContent({
       model: "gemini-3.8-flash-lite-tts",
-      // model: "gemini-3.8-flash-tts",
       contents: [
         {
           role: "user",
